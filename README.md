@@ -42,7 +42,7 @@ The long-term goal is to make typeAssist work system-wide across desktop applica
 | URL detection | ✅ |
 | Code-aware text detection | ✅ |
 | Cursor movement | ✅ |
-| Undo support | ⏳ |
+| Undo support | ✅ |
 | Windows global keyboard hook | ⏳ |
 | AI spelling correction | ⏳ |
 | Grammar assistance | ⏳ |
@@ -123,6 +123,7 @@ The project follows a layered architecture:
 │  • Abbreviations             │
 │  • Decimal handling          │
 │  • Editing history           │
+│  • Undo journal              │
 └──────────────┬───────────────┘
                │
                │ TextAction
@@ -217,6 +218,25 @@ Text-processing rules are implemented and tested independently before introducin
 
 The architecture is intended to support more advanced functionality later without rewriting the core engine.
 
+### Undo
+
+Undo is engine-managed and transactional. The engine keeps a bounded journal of
+recent edits (64) and can reverse:
+
+- ordinary typed characters, Space, and Enter,
+- automatic corrections such as sentence capitalization and inserted spacing,
+- multi-character replacements and uncapitalization,
+- Backspace, restoring the deleted character and state.
+
+Undo works while the cursor is at the end of the tracked text. Cursor navigation
+clears the journal, because the recorded inverse actions are position-dependent.
+Redo is not implemented.
+
+If the journal is empty, or an edit cannot be reversed exactly, Undo returns
+`ActionType::None` and consumes the key instead of passing it through. This keeps
+the engine's history and state aligned with the screen: the application never
+performs an unobserved edit that the engine cannot track.
+
 ---
 
 ## Project Structure
@@ -295,6 +315,7 @@ The test suite currently covers functionality implemented during Phase 1, includ
 - Decimal numbers
 - Enter/new-line behavior
 - Backspace and editing history
+- Undo, including automatic replacements and repeated undo
 
 ---
 

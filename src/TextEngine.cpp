@@ -5,6 +5,67 @@
 
 using namespace std;
 
+// The character a Space/Enter key puts on screen.
+static char keyText(const KeyEvent& event) {
+    if (event.character != '\0') {
+        return event.character;
+    }
+    if (event.type == KeyType::Space) return ' ';
+    if (event.type == KeyType::Enter) return '\n';
+    return '\0';
+}
+
+// Build the action that puts the screen back the way it was before `action`.
+// `erased` is the exact text the screen lost, `inserted` is the text it gained,
+// and `erasedComplete` says whether `erased` covers everything `action.erase`
+// removed. Returns false when the action cannot be reversed exactly, so callers
+// can invalidate the undo journal instead of recording a wrong inverse.
+static bool makeInverse(const TextAction& action, const string& erased,
+                        const string& inserted, bool erasedComplete,
+                        TextAction& inverse) {
+    switch (action.type) {
+        case ActionType::Replace:
+            if (action.text.empty()) {
+                if (!erased.empty() && erasedComplete) {
+                    inverse = {ActionType::Insert, erased, 0};
+                    return true;
+                }
+                return false;
+            }
+            if (erased.empty()) {
+                if (action.erase == 0) {
+                    inverse = {ActionType::Delete, "", action.text.size()};
+                    return true;
+                }
+                return false;
+            }
+            if (erasedComplete) {
+                inverse = {ActionType::Replace, erased, action.text.size()};
+                return true;
+            }
+            return false;
+        case ActionType::PassThrough:
+            if (inserted.empty()) {
+                return false;
+            }
+            inverse = {ActionType::Delete, "", inserted.size()};
+            return true;
+        case ActionType::Insert:
+            if (action.text.empty()) {
+                return false;
+            }
+            inverse = {ActionType::Delete, "", action.text.size()};
+            return true;
+        case ActionType::Delete:
+            // The erased text is not part of the action, so it alone cannot be
+            // reversed exactly.
+            return false;
+        case ActionType::None:
+            return false;
+    }
+    return false;
+}
+
 static string toLower(const string& str) {
     string lower;
     lower.reserve(str.size());
@@ -171,6 +232,7 @@ static bool isVersionPattern(const string& token) {
 }
 
 TextAction TextEngine::handleArrowLeft() {
+    clearUndo();
     if (cursorOffset_ < history_.size()) {
         ++cursorOffset_;
     }
@@ -191,6 +253,7 @@ TextAction TextEngine::handleArrowLeft() {
 }
 
 TextAction TextEngine::handleArrowRight() {
+    clearUndo();
     if (cursorOffset_ > 0) {
         --cursorOffset_;
     }
@@ -211,6 +274,7 @@ TextAction TextEngine::handleArrowRight() {
 }
 
 TextAction TextEngine::handleArrowUpDown() {
+    clearUndo();
     cursorOffset_ = 0;
     history_.clear();
     state_ = TextState{};
@@ -219,6 +283,7 @@ TextAction TextEngine::handleArrowUpDown() {
 }
 
 TextAction TextEngine::handleHome() {
+    clearUndo();
     cursorOffset_ = history_.size();
     state_.spaceNeeded = false;
     state_.endPending = false;
@@ -237,6 +302,7 @@ TextAction TextEngine::handleHome() {
 }
 
 TextAction TextEngine::handleEnd() {
+    clearUndo();
     cursorOffset_ = 0;
     state_.spaceNeeded = false;
     state_.endPending = false;
@@ -273,6 +339,9 @@ TextAction TextEngine::process(const KeyEvent& event) {
     if (event.type == KeyType::End) {
         return handleEnd();
     }
+    if (event.type == KeyType::Undo) {
+        return handleUndo();
+    }
     return step(event);
 }
 
@@ -297,7 +366,20 @@ TextAction TextEngine::step(const KeyEvent& event) {
             // Rule 5: a new line starts a new sentence.
             state_.capitalizeNext = true;
         }
-        remember(before);
+        const char screenChar = keyText(event);
+        if (screenChar == '\0') {
+            // No screen text to record; the journal can no longer describe it.
+            clearUndo();
+            return {ActionType::PassThrough, ""};
+        }
+        remember(before, screenChar);
+        TextAction inverse;
+        if (makeInverse({ActionType::PassThrough, "", 0}, "",
+                        string(1, screenChar), true, inverse)) {
+            pushUndo(inverse, before, {}, 1);
+        } else {
+            clearUndo();
+        }
         return {ActionType::PassThrough, ""};
     }
 
@@ -305,29 +387,68 @@ TextAction TextEngine::step(const KeyEvent& event) {
     size_t charsErased = 0;
     TextAction action = processCharacter(event.character, charsAdded, charsErased);
 
+    // Snapshot what the screen loses before any history entry is changed.
+    const size_t erasedCount = (action.type == ActionType::Replace)
+        ? min(action.erase, history_.size())
+        : 0;
+    const string erased = erasedText(erasedCount);
+    // A replacement may erase the key being typed as well as the characters
+    // already in history, so the action's erase count can be one larger than
+    // the captured tail.
+    const bool erasedComplete =
+        action.type != ActionType::Replace ||
+        erasedCount == action.erase ||
+        erasedCount + 1 == action.erase;
+    const string inserted = (action.type == ActionType::Replace)
+        ? action.text
+        : string(1, event.character);
+    TextAction inverse;
+    const bool reversible =
+        makeInverse(action, erased, inserted, erasedComplete, inverse);
+    if (!reversible) {
+        // The journal chain can no longer describe the screen exactly.
+        clearUndo();
+    }
+
     // Case 1: Uncapitalization of token (e.g. main.cpp, userAccount)
     if (before.tokenAutoCapitalized && !state_.tokenAutoCapitalized && charsErased > 0) {
+        const size_t onScreenErased = min(action.erase, history_.size());
         size_t count = min(charsErased, history_.size());
+        vector<HistoryEntry> preTail = tailSnapshot(count);
         auto it = history_.end() - count;
-        if (count > 0 && it->token.empty()) {
+        if (count > 0 && it->state.token.empty()) {
+            // The first character's case changed on screen as well.
+            if (it->inserted != '\0') {
+                it->inserted = static_cast<char>(tolower(static_cast<unsigned char>(it->inserted)));
+            }
             ++it;
         }
         while (it != history_.end()) {
-            if (!it->token.empty()) {
-                it->token[0] = static_cast<char>(tolower(static_cast<unsigned char>(it->token[0])));
+            if (!it->state.token.empty()) {
+                it->state.token[0] = static_cast<char>(tolower(static_cast<unsigned char>(it->state.token[0])));
             }
-            it->tokenAutoCapitalized = false;
+            it->state.tokenAutoCapitalized = false;
             ++it;
         }
-        if (charsAdded > charsErased) {
+        size_t postTail = count;
+        if (action.text.size() > onScreenErased) {
             TextState modifiedBefore = before;
             if (!modifiedBefore.token.empty()) {
                 modifiedBefore.token[0] = static_cast<char>(tolower(static_cast<unsigned char>(modifiedBefore.token[0])));
             }
             modifiedBefore.tokenAutoCapitalized = false;
-            for (size_t i = 0; i < charsAdded - charsErased; ++i) {
-                remember(modifiedBefore);
+            for (size_t textIndex = onScreenErased; textIndex < action.text.size(); ++textIndex) {
+                remember(modifiedBefore, action.text[textIndex]);
+                ++postTail;
             }
+        }
+        // The replacement text is the new tail as it appears on screen.
+        auto tailIt = history_.end() - postTail;
+        for (size_t i = 0; i < postTail && i < action.text.size(); ++i, ++tailIt) {
+            tailIt->inserted = action.text[i];
+        }
+        if (reversible) {
+            pushUndo(inverse, before, std::move(preTail), postTail);
         }
         return action;
     }
@@ -336,19 +457,20 @@ TextAction TextEngine::step(const KeyEvent& event) {
     if (before.lastPunct == '.' && action.type == ActionType::Replace &&
         !action.text.empty() && action.text[0] == ' ' && charsErased > 0 &&
         charsAdded == charsErased + 2) {
-        size_t toPop = charsErased - 1;
+        size_t toPop = min(charsErased, history_.size());
+        vector<HistoryEntry> preTail = tailSnapshot(toPop);
         while (toPop > 0 && !history_.empty()) {
             history_.pop_back();
             --toPop;
         }
-        TextState afterSpace = history_.empty() ? before : history_.back();
+        TextState afterSpace = preTail.empty() ? before : preTail.front().state;
         afterSpace.token += " ";
         afterSpace.prevChar = ' ';
         afterSpace.gluedSpaced = true;
         afterSpace.lastPunct = '\0';
         afterSpace.endPending = false;
         afterSpace.capitalizeNext = false;
-        remember(afterSpace);
+        remember(afterSpace, ' ');
 
         TextState cur = afterSpace;
         for (size_t i = 0; i < before.glued.size(); ++i) {
@@ -357,17 +479,23 @@ TextAction TextEngine::step(const KeyEvent& event) {
             cur.prevChar = gc;
             cur.glued = before.glued.substr(0, i + 1);
             cur.word = toLower(cur.glued);
-            if (i + 1 < before.glued.size()) {
-                remember(cur);
-            }
+            remember(cur, gc);
         }
-        remember(cur);
+        char currentChar = action.text.empty() ? event.character : action.text.back();
+        cur.token += currentChar;
+        cur.prevChar = currentChar;
+        cur.glued += static_cast<char>(tolower(static_cast<unsigned char>(currentChar)));
+        cur.word = toLower(cur.glued);
+        remember(cur, currentChar);
+        if (reversible) {
+            pushUndo(inverse, before, std::move(preTail), 2 + before.glued.size());
+        }
         return action;
     }
 
     // Case 3: Real-time sentence spacing for ! and ? (e.g. "hello!w" -> " W")
     if ((before.lastPunct == '!' || before.lastPunct == '?') && charsAdded == 2 && charsErased == 0) {
-        remember(before);
+        remember(before, ' ');
         TextState afterSpace = before;
         afterSpace.lastPunct = '\0';
         afterSpace.token += " ";
@@ -377,23 +505,39 @@ TextAction TextEngine::step(const KeyEvent& event) {
         afterSpace.gluedSpaced = true;
         afterSpace.capitalizeNext = true;
         afterSpace.endPending = false;
-        remember(afterSpace);
+        char inserted = action.text.size() > 1 ? action.text[1] : event.character;
+        remember(afterSpace, inserted);
+        if (reversible) {
+            pushUndo(inverse, before, {}, 2);
+        }
         return action;
     }
 
+    size_t popped = min(charsErased, history_.size());
+    vector<HistoryEntry> preTail = tailSnapshot(popped);
     while (charsErased > 0 && !history_.empty()) {
         history_.pop_back();
         --charsErased;
     }
+    size_t postTail = 0;
     if (charsAdded == 2) {
-        remember(before);
+        remember(before, ' ');
         TextState afterSpace = before;
         afterSpace.spaceNeeded = false;
-        remember(afterSpace);
+        char inserted = action.text.size() > 1 ? action.text[1] : event.character;
+        remember(afterSpace, inserted);
+        postTail = 2;
     } else {
         for (size_t i = 0; i < charsAdded; ++i) {
-            remember(before);
+            char inserted = (action.type == ActionType::Replace && i < action.text.size())
+                ? action.text[i]
+                : event.character;
+            remember(before, inserted);
+            ++postTail;
         }
+    }
+    if (reversible) {
+        pushUndo(inverse, before, std::move(preTail), postTail);
     }
     return action;
 }
@@ -786,28 +930,107 @@ TextAction TextEngine::processCharacter(char ch, size_t& charsAdded, size_t& cha
 }
 
 TextAction TextEngine::handleBackspace() {
-    if (!history_.empty()) {
-        if (cursorOffset_ == 0) {
-            state_ = history_.back();
-            history_.pop_back();
+    if (cursorOffset_ != 0) {
+        clearUndo();
+        if (!history_.empty() && cursorOffset_ < history_.size()) {
+            size_t index = history_.size() - cursorOffset_ - 1;
+            state_ = history_[index].state;
+            history_.erase(history_.begin() + index);
+        }
+    } else if (!history_.empty()) {
+        const TextState before = state_;
+        HistoryEntry removed = history_.back();
+        history_.pop_back();
+        state_ = removed.state;
+        if (removed.inserted != '\0') {
+            pushUndo({ActionType::Insert, string(1, removed.inserted), 0}, before, {removed}, 0);
         } else {
-            if (cursorOffset_ < history_.size()) {
-                size_t index = history_.size() - cursorOffset_ - 1;
-                state_ = history_[index];
-                history_.erase(history_.begin() + index);
-            }
+            clearUndo();
         }
     }
     // Let the Backspace itself through to the application.
     return {ActionType::PassThrough, ""};
 }
 
-void TextEngine::remember(const TextState& before) {
+TextAction TextEngine::handleUndo() {
+    if (undoStack_.empty()) {
+        // Consume the key: handing it to the application would change text the
+        // engine cannot observe, leaving history and state out of sync.
+        return {ActionType::None, ""};
+    }
+
+    UndoRecord record = std::move(undoStack_.back());
+    undoStack_.pop_back();
+
+    if (cursorOffset_ != record.cursorOffsetBefore ||
+        record.postTailCount > history_.size()) {
+        // The screen has moved on in a way we cannot reverse safely.
+        clearUndo();
+        return {ActionType::None, ""};
+    }
+
+    for (size_t i = 0; i < record.postTailCount; ++i) {
+        history_.pop_back();
+    }
+    for (HistoryEntry& entry : record.preTail) {
+        history_.push_back(std::move(entry));
+        if (history_.size() > kMaxHistory) {
+            history_.pop_front();
+        }
+    }
+    state_ = record.stateBefore;
+    cursorOffset_ = record.cursorOffsetBefore;
+    return record.inverse;
+}
+
+vector<TextEngine::HistoryEntry> TextEngine::tailSnapshot(size_t count) const {
+    count = min(count, history_.size());
+    if (count == 0) {
+        return {};
+    }
+    return vector<HistoryEntry>(history_.end() - count, history_.end());
+}
+
+string TextEngine::erasedText(size_t count) const {
+    count = min(count, history_.size());
+    string text;
+    for (auto it = history_.end() - count; it != history_.end(); ++it) {
+        text += it->inserted;
+    }
+    return text;
+}
+
+void TextEngine::pushUndo(TextAction inverse, const TextState& before,
+                          vector<HistoryEntry> preTail, size_t postTailCount) {
+    if (cursorOffset_ != 0) {
+        // Inverse actions are position-dependent; a journal entry made away
+        // from the end cannot be applied safely.
+        clearUndo();
+        return;
+    }
+    UndoRecord record;
+    record.inverse = std::move(inverse);
+    record.stateBefore = before;
+    record.cursorOffsetBefore = cursorOffset_;
+    record.preTail = std::move(preTail);
+    record.postTailCount = postTailCount;
+    undoStack_.push_back(std::move(record));
+    if (undoStack_.size() > kMaxUndo) {
+        undoStack_.pop_front();
+    }
+}
+
+void TextEngine::clearUndo() {
+    undoStack_.clear();
+}
+
+void TextEngine::remember(const TextState& before, char inserted) {
+    HistoryEntry entry{before, inserted};
     if (cursorOffset_ == 0) {
-        history_.push_back(before);
+        history_.push_back(std::move(entry));
     } else {
         size_t index = history_.size() - cursorOffset_;
-        history_.insert(history_.begin() + index, before);
+        history_.insert(history_.begin() + index, std::move(entry));
     }
     if (history_.size() > kMaxHistory) {
         history_.pop_front();

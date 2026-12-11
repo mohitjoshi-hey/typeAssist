@@ -9,7 +9,7 @@ KeyEvent -> TextEngine -> TextAction
 The engine is independent of the OS and of AI. Windows and AI plug in around it.
 
 **Current stage:** Phase 1 (core engine)
-**Next step:** Undo support
+**Next step:** Phase 2 (Windows integration)
 
 Legend: `[x]` done, `[ ]` to do
 
@@ -52,7 +52,7 @@ Edge cases to handle
 - [x] [PR #2](https://github.com/mohitjoshi-hey/typeAssist/pull/2) Capitalize after Enter (new line)
 - [x] [PR #11](https://github.com/mohitjoshi-hey/typeAssist/pull/11) Code (don't "correct" it: member access `obj.method()`, `this.state`, `console.log`, `camelCase`, `snake_case`, `[]`, `::`, `->`)
 - [x] [PR #14](https://github.com/mohitjoshi-hey/typeAssist/pull/14) Cursor movement (`ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End` navigation with pending state cancellation and mid-text editing history)
-- [ ] Undo
+- [x] Undo (bounded transactional edit journal for typing, Space, Enter, automatic replacements, and Backspace; navigation clears undo; no Redo)
 
 ## Phase 2: Windows integration
 
@@ -99,3 +99,4 @@ Edge cases to handle
 | 2026-10-19 | Initials and dotted abbreviations (`e.g.`, `i.e.`, `etc.`, `a.m.`, `p.m.`, `U.S.`, `J. K. Rowling`), comma capitalization reset, and code protection (`obj.prop`, `this.state`, `console.log`, `camelCase`, `snake_case`, `[]`, `::`, `->`); 117 tests passing |
 | 2026-10-24 | Fix history state preservation on character replacement backspace (real-time spacing for `.`, `!`, `?` and token uncapitalization); 124 tests passing |
 | 2026-10-28 | Cursor movement support (Arrow keys, Home, End navigation, cancellation of in-flight punctuation/spacing, and mid-text editing history); 133 tests passing |
+| 2026-12-12 | Transactional Undo journal (typing, Space, Enter, automatic replacements, Backspace, repeated undo, bounded history, navigation invalidation); explicit inverse validation, `None` for unsafe Undo, and history-boundary coverage; 193 tests passing |

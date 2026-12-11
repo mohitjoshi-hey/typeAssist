@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <deque>
 #include <string>
+#include <vector>
 
 enum class KeyType {
     Character,
@@ -14,7 +15,8 @@ enum class KeyType {
     ArrowUp,
     ArrowDown,
     Home,
-    End
+    End,
+    Undo
 };
 
 struct KeyEvent {
@@ -26,12 +28,19 @@ enum class ActionType {
     PassThrough,
     Replace,
     Insert,
-    Delete
+    Delete,
+    None
 };
 
 // What the engine wants to happen for one key.
 //   PassThrough: let the user's key through untouched.
-//   Replace:delete `erase` characters before the cursor, then type `text`  instead of the user's key (so `text` includes the key itself when the key is a Space or Enter).
+//   Replace: delete `erase` characters before the cursor, then type `text`
+//            instead of the user's key (so `text` includes the key itself when
+//            the key is a Space or Enter).
+//   Insert: insert `text` at the cursor.
+//   Delete: erase `erase` characters before the cursor, typing nothing.
+//   None: consume the key; change nothing on screen (used when Undo has no
+//         safe action, so the application must not perform an unobserved edit).
 struct TextAction {
     ActionType type;
     std::string text;
@@ -64,6 +73,24 @@ public:
     TextAction process(const KeyEvent& event);
 
 private:
+    // One entry per character on screen: the state before that character and
+    // the exact character it represents, so Backspace and Undo can restore the
+    // text as well as the state.
+    struct HistoryEntry {
+        TextState state;
+        char inserted = '\0';
+    };
+
+    // One reversible screen edit. Undo truncates the last `postTailCount`
+    // history entries and appends `preTail` again before restoring `stateBefore`.
+    struct UndoRecord {
+        TextAction inverse;
+        TextState stateBefore;
+        std::size_t cursorOffsetBefore = 0;
+        std::vector<HistoryEntry> preTail;
+        std::size_t postTailCount = 0;
+    };
+
     TextAction step(const KeyEvent& event);
     TextAction processCharacter(char ch, std::size_t& charsAdded, std::size_t& charsErased);
     TextAction handleBackspace();
@@ -72,12 +99,19 @@ private:
     TextAction handleArrowUpDown();
     TextAction handleHome();
     TextAction handleEnd();
-    void remember(const TextState& before);
+    TextAction handleUndo();
+    void remember(const TextState& before, char inserted);
+    std::vector<HistoryEntry> tailSnapshot(std::size_t count) const;
+    std::string erasedText(std::size_t count) const;
+    void pushUndo(TextAction inverse, const TextState& before,
+                  std::vector<HistoryEntry> preTail, std::size_t postTailCount);
+    void clearUndo();
 
     TextState state_;
-    // One entry per character on screen: the state before that character,
-    // so Backspace can step back exactly one character.
-    std::deque<TextState> history_;
+    // History is one entry per character on screen.
+    std::deque<HistoryEntry> history_;
     std::size_t cursorOffset_ = 0; // 0 = at end of text; >0 = characters from end
+    std::deque<UndoRecord> undoStack_;
     static constexpr std::size_t kMaxHistory = 256;
+    static constexpr std::size_t kMaxUndo = 64;
 };
