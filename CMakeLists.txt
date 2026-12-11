@@ -30,6 +30,29 @@ else()
     target_compile_options(typeassist_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# ---- Platform-neutral integration layer -------------------------------------
+# Shared types and interfaces between the core engine and platform adapters.
+# Header-only for now; platform-specific adapters will link against it later.
+add_library(typeassist_platform INTERFACE)
+
+target_include_directories(typeassist_platform
+    INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+# Compile-only check that the platform headers build on their own.
+add_executable(typeassist_platform_headers
+    tests/PlatformHeadersTest.cpp
+)
+
+target_link_libraries(typeassist_platform_headers PRIVATE typeassist_platform)
+
+if(MSVC)
+    target_compile_options(typeassist_platform_headers PRIVATE /W4)
+else()
+    target_compile_options(typeassist_platform_headers PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 # ---- Demo executable --------------------------------------------------------
 add_executable(typeassist_demo
     src/main.cpp
@@ -47,3 +70,5 @@ add_executable(typeassist_tests
 target_link_libraries(typeassist_tests PRIVATE typeassist_core)
 
 add_test(NAME TextEngineTests COMMAND typeassist_tests)
+
+add_test(NAME PlatformHeadersTest COMMAND typeassist_platform_headers)
