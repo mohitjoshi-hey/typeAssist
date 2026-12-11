@@ -34,6 +34,8 @@ int main() {
             // delete `erase` characters, then type the replacement text
             screen.erase(screen.size() - min(action.erase, screen.size()));
             screen += action.text;
+        } else if (action.type == ActionType::None) {
+            // Engine consumed the key; leave the screen unchanged.
         } else {
             screen += c;// engine let the key through
         }

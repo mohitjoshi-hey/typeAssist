@@ -15,6 +15,7 @@ static KeyType keyTypeFor(char c) {
 
 // Types a string through a fresh engine and returns what the screen shows.
 // A '\b' in the input means the user pressed Backspace.
+// <Undo> is the undo key.
 // <Left>, <Right>, <Up>, <Down>, <Home>, <End> represent cursor keys.
 static string simulateTyping(const string& input) {
     TextEngine engine;
@@ -24,7 +25,10 @@ static string simulateTyping(const string& input) {
     size_t i = 0;
     while (i < input.size()) {
         KeyEvent event{KeyType::Character, '\0'};
-        if (input.compare(i, 6, "<Left>") == 0) {
+        if (input.compare(i, 6, "<Undo>") == 0) {
+            event = {KeyType::Undo, '\0'};
+            i += 6;
+        } else if (input.compare(i, 6, "<Left>") == 0) {
             event = {KeyType::ArrowLeft, '\0'};
             i += 6;
         } else if (input.compare(i, 7, "<Right>") == 0) {
@@ -65,7 +69,19 @@ static string simulateTyping(const string& input) {
             cursor = screen.size();
         } else if (event.type == KeyType::ArrowUp || event.type == KeyType::ArrowDown) {
             cursor = screen.size();
-        } else if (action.type == ActionType::Replace) {
+        } else if (event.type == KeyType::Undo) {
+            if (action.type != ActionType::None) {
+                size_t eraseCount = min(action.erase, cursor);
+                screen.erase(cursor - eraseCount, eraseCount);
+                cursor -= eraseCount;
+                screen.insert(cursor, action.text);
+                cursor += action.text.size();
+            }
+        } else if (action.type == ActionType::None) {
+            // The engine consumed the key; nothing changes on screen.
+        } else if (action.type == ActionType::Replace ||
+                   action.type == ActionType::Delete ||
+                   action.type == ActionType::Insert) {
             size_t eraseCount = min(action.erase, cursor);
             screen.erase(cursor - eraseCount, eraseCount);
             cursor -= eraseCount;
@@ -285,6 +301,81 @@ int main() {
     check("main.cpp\b\b\b\b\b\b\b\bhello", "Hello");
     check("main.cpp\b\b\bo",         "main.o");
     check("userAccount\b\b\b\b\b\b\b\b\b\b\bhello", "Hello");
+
+    // --- Undo ---
+    check("hello<Undo>",                     "Hell");        // undo a typed character
+    check("hello<Undo><Undo>",               "Hel");         // repeated undo
+    check("h<Undo>",                         "");            // undo the first (auto-capitalized) key
+    check("a,b<Undo>",                       "A,");          // undo an auto-inserted space
+    check("a,b<Undo><Undo>",                 "A");           // undo the space and the typed letter
+    check("a,b<Undo><Undo><Undo>",           "");            // undo back through the comma and first key
+    check("hello!world<Undo>",               "Hello! Worl");
+    check("hello!world<Undo><Undo><Undo><Undo><Undo>", "Hello!"); // undo a ! spacing correction
+    check("hello!world<Undo><Undo><Undo><Undo><Undo><Undo>", "Hello"); // then continue with earlier typing
+    check("hello.wo<Undo>",                  "Hello.w");     // undo a . spacing replacement
+    check("hello.dea<Undo>",                 "hello.de");    // undo a multi-letter . replacement
+    check("hello.dea<Undo>a",                "hello. dea");  // retype after undoing it
+    check("hello.dea<Undo><Undo>",           "Hello.d");     // continue through an earlier uncapitalization
+    check("main.c<Undo>",                    "Main.");       // undo token uncapitalization
+    check("john@<Undo>",                     "John");        // undo email uncapitalization
+    check("userA<Undo>",                     "User");        // undo camelCase reconstruction
+    check("abc\b<Undo>",                     "Abc");         // undo a Backspace
+    check("a\n<Undo>",                       "A");           // undo Enter
+    check("<Undo>",                          "");            // empty undo history is safe
+    check("hello<Undo><Undo><Undo><Undo><Undo><Undo>", ""); // undo past the beginning
+    check("abc<Undo>\b",                     "A");           // Backspace after Undo
+    check("abc\b<Undo>\b",                   "Ab");          // Backspace after undoing a Backspace
+    check("abc\b<Undo><Undo>",               "Ab");          // undo Backspace, then undo typing
+    check("abc\b\b\b\b<Undo>",               "A");           // an empty Backspace keeps the journal
+    check("main.c<Undo>c",                   "main.c");      // retyping after Undo works
+    check("hello.wo<Undo>o",                 "Hello. wo");   // spacing correction can be re-created
+    check("john@<Undo>@",                    "john@");       // email correction can be re-created
+    check("abc<Left><Left><Undo>",           "Abc");         // navigation invalidates Undo
+    check("abc<Home><Undo>",                 "Abc");         // Home invalidates Undo
+    check("abc<Home>X<Undo>",                "XAbc");        // no undo for mid-text edits
+    check("abc<Home>X<End>Y<Undo>",          "XAbc");        // Undo works again at the end
+
+    // Empty-journal Undo is consumed, not passed through to the application.
+    {
+        TextEngine engine;
+        const TextAction action = engine.process({KeyType::Undo, '\0'});
+        if (action.type == ActionType::None) {
+            cout << "PASS: empty Undo returns None\n";
+        } else {
+            ++failures;
+            cout << "FAIL: empty Undo returns None\n";
+        }
+    }
+    check("<Undo>hello",                     "Hello");       // empty Undo preserves fresh capitalization
+    check("abc<Undo><Undo><Undo><Undo>hello", "Hello");       // undo past the beginning is a no-op
+    check("abc<Left><Undo>",                 "Abc");         // empty Undo after navigation changes nothing
+    check("abc<Home><Undo>hello",            "HelloAbc");    // Undo does not edit or reset the screen
+
+    // Backspace restores exactly the character that was on screen.
+    check("h\b<Undo>",                       "H");           // auto-capitalized screen character
+    check("a\n\b<Undo>",                     "A\n");         // a deleted newline
+    check("a,b\b<Undo>",                     "A, b");        // a deleted letter after an auto-space
+    check("a,b\b\b<Undo>",                   "A, ");         // a deleted auto-inserted space
+    check("hello.wo\b<Undo>",                "Hello. wo");   // after a multi-character correction
+    check("main.c\b<Undo>",                  "main.c");      // after an uncapitalization
+
+    // Undo journal is bounded: only the most recent edits can be undone.
+    string longTyping(300, 'a');
+    string manyUndos;
+    for (int i = 0; i < 64; ++i) manyUndos += "<Undo>";
+    string longExpected = "A" + string(235, 'a');
+    check(longTyping + manyUndos, longExpected);
+
+    // Undo across the 256-entry history cap keeps state, history, and cursor aligned.
+    const string prefix(300, 'x');
+    const string prefixExpected = "X" + string(299, 'x');
+    check(prefix + " hello.wo<Undo>",         prefixExpected + " hello.w");
+    check(prefix + " hello.wo<Undo>\b\b\b",   prefixExpected + " hell");
+    check(prefix + " hello.wo<Undo>o",        prefixExpected + " hello. wo");
+    check(prefix + " hello.dea<Undo><Undo>",  prefixExpected + " hello.d");
+    check(prefix + " hi!there<Undo><Undo><Undo><Undo><Undo>", prefixExpected + " hi!");
+    check(prefix + " main.c<Undo>",           prefixExpected + " main.");
+    check(prefix + "\b\b\b<Undo><Undo><Undo>", prefixExpected);
 
     // --- Cursor Movement ---
     check("hello,<Left>a",                   "Helloa,");
