@@ -8,8 +8,8 @@ KeyEvent -> TextEngine -> TextAction
 
 The engine is independent of the OS and of AI. Windows and AI plug in around it.
 
-**Current stage:** Phase 1 (core engine)
-**Next step:** Phase 2 (Windows integration)
+**Current stage:** Phase 2 (Windows integration)
+**Next step:** Windows keyboard hook and input routing
 
 Legend: `[x]` done, `[ ]` to do
 
@@ -56,6 +56,7 @@ Edge cases to handle
 
 ## Phase 2: Windows integration
 
+- [x] Platform-neutral `InputPlanner` (`TextAction` -> `HookDecision`)
 - [ ] Windows keyboard hook -> `KeyEvent`
 - [ ] Action executor (insert / replace / delete / pass-through)
 - [ ] Test in Chrome, VS Code, Word, etc.
@@ -100,3 +101,4 @@ Edge cases to handle
 | 2026-10-24 | Fix history state preservation on character replacement backspace (real-time spacing for `.`, `!`, `?` and token uncapitalization); 124 tests passing |
 | 2026-10-28 | Cursor movement support (Arrow keys, Home, End navigation, cancellation of in-flight punctuation/spacing, and mid-text editing history); 133 tests passing |
 | 2026-12-12 | Transactional Undo journal (typing, Space, Enter, automatic replacements, Backspace, repeated undo, bounded history, navigation invalidation); explicit inverse validation, `None` for unsafe Undo, and history-boundary coverage; 193 tests passing |
+| 2026-12-12 | Platform-neutral `InputPlanner` mapping `TextAction` to `HookDecision` input steps; 18 planner checks and 193 core checks passing |
