@@ -35,6 +35,7 @@ endif()
 # platform adapters. This layer stays independent of any operating system.
 add_library(typeassist_platform
     src/platform/InputPlanner.cpp
+    src/platform/KeyTranslator.cpp
 )
 
 target_include_directories(typeassist_platform
@@ -94,5 +95,19 @@ else()
 endif()
 
 add_test(NAME InputPlannerTests COMMAND typeassist_input_planner_tests)
+
+add_executable(typeassist_key_translator_tests
+    tests/KeyTranslatorTests.cpp
+)
+
+target_link_libraries(typeassist_key_translator_tests PRIVATE typeassist_platform)
+
+if(MSVC)
+    target_compile_options(typeassist_key_translator_tests PRIVATE /W4)
+else()
+    target_compile_options(typeassist_key_translator_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME KeyTranslatorTests COMMAND typeassist_key_translator_tests)
 
 add_test(NAME PlatformHeadersTest COMMAND typeassist_platform_headers)
