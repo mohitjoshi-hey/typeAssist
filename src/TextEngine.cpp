@@ -952,6 +952,10 @@ TextAction TextEngine::handleBackspace() {
     return {ActionType::PassThrough, ""};
 }
 
+bool TextEngine::hasUndoHistory() const {
+    return !undoStack_.empty();
+}
+
 TextAction TextEngine::handleUndo() {
     if (undoStack_.empty()) {
         // Consume the key: handing it to the application would change text the

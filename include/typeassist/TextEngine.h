@@ -71,6 +71,7 @@ struct TextState {
 class TextEngine {
 public:
     TextAction process(const KeyEvent& event);
+    bool hasUndoHistory() const;
 
 private:
     // One entry per character on screen: the state before that character and
