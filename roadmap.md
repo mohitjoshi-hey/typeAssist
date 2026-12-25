@@ -2,8 +2,8 @@
 
 A small, deterministic typing assistant in C++17. The long-term goal is system-wide desktop support while keeping text-processing logic independent of the operating system.
 
-**Current stage:** Platform-neutral integration foundation.  
-**Next step:** Implement `KeyTranslator`, then connect the engine and planner through an input session.
+**Current stage:** Platform-neutral integration foundation; `KeyTranslator` is implemented.  
+**Next step:** Connect translation, the engine, and the planner through a platform-neutral input session/router.
 
 The current repository does **not** contain a completed Windows keyboard hook or Windows input sink. Those components must be implemented and tested on Windows before describing the desktop application as working.
 
@@ -77,7 +77,7 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 - [x] Add platform-neutral raw keyboard event and input-plan types
 - [x] Add platform interfaces for character resolution, input execution, and text context
 - [x] Add `InputPlanner` mapping `TextAction` to `HookDecision`
-- [ ] Implement `KeyTranslator`
+- [x] Implement `KeyTranslator`
 - [ ] Implement the platform-neutral input session/router
 - [ ] Implement Windows keyboard hook and message loop
 - [ ] Implement Windows input sink and character resolver
@@ -135,3 +135,4 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 | 2026-12-12 | Transactional Undo journal and boundary coverage; 193 core checks |
 | 2026-12-12 | Platform-neutral `InputPlanner`; 18 planner checks and 193 core checks reported passing |
 | 2026-12-25 | Added research notes and a consolidated known-bugs/limitations register; clarified that Windows integration remains unimplemented |
+| 2026-12-25 | Implemented platform-neutral `KeyTranslator` with focused unit tests |
