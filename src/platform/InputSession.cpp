@@ -21,3 +21,7 @@ HookDecision InputSession::handle(const RawKeyEvent& event) {
     const TextAction action = engine_.process(*key);
     return planner_.decide(action);
 }
+
+void InputSession::reset() {
+    engine_ = TextEngine{};
+}
