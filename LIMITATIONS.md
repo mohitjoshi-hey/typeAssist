@@ -1,6 +1,6 @@
 # Known bugs and limitations
 
-**Review snapshot:** 2026-12-26, current working tree based on branch `feature/undo-support` at `2375dd9`, including uncommitted session changes and the untracked Windows adapter and tests. The prior snapshot was 2026-12-25 against `main` at `dc52dc3`. Re-check this baseline before using the table as a release gate.
+**Review snapshot:** 2026-12-26, `origin/main` at `8ef5993` (includes the Windows adapter and GitHub Actions CI). All 5 platform-neutral test suites pass locally on Linux via CMake/CTest. CI (`.github/workflows/ci.yml`) builds and runs CTest on Ubuntu (`ubuntu-latest`, 5 suites) and Windows (`windows-latest`, all 8 suites including the 3 Windows adapter suites); the run for `8ef5993` passed on both. Real Windows desktop/application runtime testing remains pending; CI test execution does not validate live keyboard interception or injection in desktop apps.
 
 Priority meanings:
 
@@ -14,8 +14,8 @@ The bug table describes observed or suspected engine behavior. Platform integrat
 
 | ID | Priority | Input / condition | Observed result | Cause or note | Status |
 |---|---|---|---|---|---|
-| B1 | P1 | `open the file. then go` | `then` stays lowercase | Code-word detection blocks a sentence boundary | Fixed |
-| B2 | P1 | `i said no. he left` | `he` stays lowercase | `no` was treated as an abbreviation | Fixed |
+| B1 | P1 | `open the file. then go` | `then` stays lowercase | Code-word detection blocks a sentence boundary | Open: still fails on `main` |
+| B2 | P1 | `i said no. he left` | `he` stays lowercase | `no` was treated as an abbreviation | Open: still fails on `main` |
 | B3 | P2 | `i think i'm right` | `i'm` stays lowercase | No general pronoun rule; `i` + Space is handled separately | Open |
 | B4 | P1 | `hi.can you` | No space is inserted after the period | `c` can be mistaken for a file extension | Open |
 | B5 | P2 | `at 5.then`, `here.in the room` | No space is added | Digit and domain-ending heuristics | Open |
@@ -24,9 +24,23 @@ The bug table describes observed or suspected engine behavior. Platform integrat
 | B8 | P2 | `iPhone is new` | `IPhone` | Mixed-case names are not preserved by the capitalization rule | Open |
 | B9 | P2 | `npm install` | `Npm` | Commands can look like sentence starts | Consider a code/terminal profile |
 | B10 | P3 | `a ,b` | `A , b` | Existing whitespace before a comma is retained | Open |
-| B11 | P1 | `hi!ok. bye` | `Hi!ok. bye` | Period handling previously removed the space inserted after `!` | Fixed |
+| B11 | P1 | `hi!ok. bye` | `Hi!ok. bye` | Period handling previously removed the space inserted after `!` | Open: still fails on `main` |
 
-“Fixed” means the supplied review notes report a fix; retain regression tests for these cases.
+B1, B2 and B11 were listed as fixed earlier, but those fixes are not in `main`.
+
+## Input session and adapter bugs
+
+"Reproduced" means run against `InputSession` with a stand-in character resolver, not on a real desktop.
+
+| ID | P | Action | What happens | Cause | Found by |
+|---|---|---|---|---|---|
+| A1 | P1 | Type `hello`, press Ctrl+Z | One character is deleted; the app's own undo never runs | `InputSession` handles Undo whenever history exists | Reproduced |
+| A2 | P1 | `ok.`, Shift+Space, `x` | Engine misses the space, so `x` stays lowercase | `KeyTranslator` drops Shift+Space; Enter, Backspace and arrows are dropped the same way | Reproduced (Space) |
+| A3 | P1 | `hi,`, paste (Ctrl+V), `a` | A space is inserted before `a`, after the pasted text | Shortcuts do not reset the session | Reproduced |
+| A4 | P1 | Tab, Delete, Escape, click, window switch | Engine history no longer matches the screen | No reset on these (see W8) | Code |
+| A5 | P2 | Type with Caps Lock on | Engine reads the wrong letter case | Resolver sets Shift but not the Caps Lock toggle | Code |
+| A6 | P2 | Pause and resume mid-sentence | Next letter is capitalized | A reset engine starts with `capitalizeNext` on | Reproduced (`reset()`) |
+| A7 | P2 | Dead keys, or a different layout per app | Dead keys may break; wrong characters possible | `ToUnicodeEx` uses flags `0` and the hook thread's layout | Code |
 
 ## Engine limitations
 
@@ -48,11 +62,11 @@ Verified against the current source tree:
 - `InputSession` (`src/platform/InputSession.cpp`), including `InputSession::reset()`.
 - Platform interfaces and raw event/plan types (`include/typeassist/platform/`).
 
-Existing core and platform-neutral tests have been reported passing in `roadmap.md` (the current environment could only compile/run them directly because `cmake` was unavailable). Those tests use fake resolvers/sinks and verify engine and session logic only. **They do not validate keyboard interception, input injection, ordering in a real desktop pipeline, or any OS integration.**
+All 5 platform-neutral tests pass locally through CMake/CTest and run in CI on Ubuntu and Windows. Those tests use fake resolvers/sinks and verify engine and session logic only. **They do not validate keyboard interception, input injection, ordering in a real desktop pipeline, or any OS integration.**
 
 ## Windows integration risks
 
-**Scope note:** The Windows adapter source exists under `include/typeassist/windows/` and `src/windows/`: keyboard hook, message loop, ASCII character resolver, and `SendInput` input sink. It has been cross-compiled, but **actual Windows runtime testing is still pending**. Application allowlisting, password/context detection, focus/selection tracking, and user-facing controls remain unimplemented. Treat the Windows integration as incomplete and not usable yet.
+**Scope note:** The Windows adapter source exists under `include/typeassist/windows/` and `src/windows/`: keyboard hook, message loop, ASCII character resolver, and `SendInput` input sink. It has been cross-compiled, and CI builds and runs its 3 Windows adapter test suites with fakes/unit harnesses, but **actual interactive Windows desktop/application runtime testing is still pending**. Application allowlisting, password/context detection, focus/selection tracking, and user-facing controls remain unimplemented. Treat the Windows integration as incomplete and not usable yet.
 
 Implementation notes verified in the current source:
 
@@ -93,6 +107,15 @@ Do not mark any Windows risk resolved until the corresponding behavior has been 
 | L6 | P1 | Safe enable/disable and shutdown are not implemented; the keyboard grab and virtual uinput device must always be released on normal exit, errors, and as far as practical on abnormal termination | No Linux implementation | Open |
 | L7 | P1 | Real application compatibility and Linux runtime testing have not been performed | No Linux implementation or runtime environment | Open |
 | L8 | P1 | Privacy: typed content must not be stored or transmitted; any future logging, crash reporting, or telemetry must exclude typed text, while in-memory state tracking remains bounded and local | Project privacy requirement | Open; enforce in Linux prototype design |
+
+## Project gaps
+
+| ID | P | Gap | Status |
+|---|---|---|---|
+| G1 | P1 | No program starts the Windows hook; there is nothing to run | Open |
+| G2 | P2 | No `LICENSE` file, so others have no right to reuse the code | Open |
+| G3 | P2 | GitHub Actions CI (`.github/workflows/ci.yml`) builds and tests Ubuntu (`ubuntu-latest`) and Windows (`windows-latest`) with CMake/CTest | Resolved |
+| G4 | P3 | `README.md` still says the Windows code is not merged | Open |
 
 ## Adding a bug
 

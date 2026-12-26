@@ -95,9 +95,21 @@ Linux integration is **not yet implemented**. The notes below are desk research 
 - Verify whether the hook observes its own injected events and implement/test recursion prevention.
 - Test key mapping and capitalization/punctuation/Backspace/Undo behavior in real applications; no compatibility claim is made until then.
 
+### Input method frameworks: an alternative to evdev
+
+- **[Doc]** An IBus engine receives key events and can insert text and delete text around the cursor ([IBus `delete_surrounding_text`](https://valadoc.org/ibus-1.0/IBus.Engine.delete_surrounding_text.html)).
+- **[Doc]** Deletion has had real problems under Wayland: [deletions ignored without a following commit](https://github.com/ibus/ibus/issues/2979), and [wrong ordering in some GTK apps](https://github.com/ibus/ibus/issues/2570).
+- **[Rec]** Before writing the evdev adapter, build a two-day IBus spike: capitalize after `. ` and add a space after `,`. An input method should need no root access, device grab or uinput, and fits `KeyEvent -> TextEngine -> TextAction`.
+- **[Exp]** Test it in a GTK app, a browser and a terminal on your Ubuntu session. Fcitx5 is the other framework to compare.
+
 ## Windows implementation follow-up research
 
-The Windows adapter exists and has been cross-compiled, but runtime testing remains pending. The following findings guide that testing and future hardening.
+### Character translation
+
+- **[Doc]** In `ToUnicodeEx`, the Caps Lock toggle bit matters, and flag bit 2 leaves keyboard state unchanged on Windows 10 1607 and newer ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-tounicodeex)).
+- **[Rec]** Pass the Caps Lock state and that flag, and use the foreground window's layout (bugs A5, A7).
+
+The Windows adapter exists, is cross-compiled, and is built and tested by CI on Windows, but real desktop/application runtime testing remains pending. The following findings guide that testing and future hardening.
 
 ### Low-level hook callback responsiveness
 
@@ -142,11 +154,16 @@ The Windows adapter exists and has been cross-compiled, but runtime testing rema
 
 ### Windows open experiments
 
-- Run the cross-compiled Windows tests and add runtime tests for injection, ordering, recursion prevention, and lifecycle.
+- Keep the Windows adapter tests running in CI and add real-desktop runtime tests for injection, ordering, recursion prevention, lifecycle, and hook responsiveness.
 - Measure hook callback duration and test hook health under timeout/slow-callback conditions.
 - Test password fields, focus/selection/mouse changes, modifier state, keyboard layouts, dead keys, IME, and non-ASCII input.
 - Test UIPI/elevation scenarios and partial `SendInput` failures.
 - Test in Notepad and selected browsers/editors before making compatibility claims.
+
+## Licensing
+
+- **[Doc]** Without a license, default copyright applies and others may not reproduce, distribute or adapt the code ([GitHub](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)).
+- **[Rec]** Add MIT before asking for contributors or sponsors.
 
 ## README animation
 

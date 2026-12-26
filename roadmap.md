@@ -5,13 +5,13 @@ A small, deterministic typing assistant in C++17. The long-term goal is system-w
 ## Current status
 
 - The platform-neutral core is implemented and tested.
-- The Windows adapter is implemented and cross-compiled, but Windows runtime testing is still pending.
+- The Windows adapter is implemented; CI builds it and runs its automated tests on Windows, but real desktop/application runtime testing is still pending.
 - Ubuntu-specific keyboard interception, input injection, and application launcher are not implemented yet.
 - The immediate priority is a minimal, usable Ubuntu testing prototype.
 - Windows development continues in parallel.
 - Neither desktop application is fully usable yet.
 
-**Immediate next milestone: Build and launch a minimal Ubuntu prototype so real-world typing tests can begin.**
+**Immediate next milestone: fix the shared bugs (Phase 2b), then build and launch a minimal Ubuntu prototype so real-world typing tests can begin.**
 
 ## Parallel development on Ubuntu and Windows
 
@@ -71,16 +71,29 @@ Legend: `[x]` done, `[ ]` to do
 - [x] Implement `InputSession::reset()` for safe pause/resume state clearing
 - [x] Implement Windows keyboard hook and message loop
 - [x] Implement Windows input sink and character resolver
-- [ ] Complete Windows runtime testing (cross-compiled; runtime verification pending)
+- [ ] Complete Windows runtime testing (CI builds and runs the adapter tests on Windows; real desktop/application runtime verification pending)
 - [ ] Add Windows application allowlisting and user-facing enable/pause/resume/quit controls
 - [ ] Handle Windows selection changes, focus changes, password controls, and unsupported input
 - [ ] Harden Windows reliability, injection failure handling, and hook health
+
+## Phase 2b: Fix shared bugs first
+
+These live in the shared core and session, so an Ubuntu adapter would inherit them. IDs are in [LIMITATIONS.md](LIMITATIONS.md). Add a failing test for each first.
+
+- [ ] `A1` Let Ctrl+Z through to the application and reset the session
+- [ ] `A2` Treat Shift+Space, Shift+Enter, Shift+Backspace as normal keys; reset on Shift+arrows
+- [ ] `A3`, `A4` Reset on shortcuts, Tab, Delete, Escape
+- [ ] `A6` A reset session must not capitalize the next letter
+- [ ] `B1`, `B2`, `B11` Sentence-end fixes
+- [ ] `G2` Add `LICENSE`
+- [x] `G3` Add CI (GitHub Actions builds and tests Ubuntu and Windows)
 
 ## Phase 3: Minimal Ubuntu prototype — immediate priority
 
 Work through these tasks in order. All planned Ubuntu work is still to do.
 
 - [ ] Inspect Ubuntu input-device and desktop-session compatibility
+- [ ] Spike an IBus engine and compare it with evdev before choosing (the evdev/uinput tasks below apply only if evdev wins)
 - [ ] Implement `LinuxKeyboardHook` using an appropriate Linux input API, investigating evdev
 - [ ] Implement `LinuxCharacterResolver` for the initial printable ASCII scope
 - [ ] Implement `LinuxInputSink` using uinput where appropriate
@@ -106,18 +119,21 @@ Constraints for the Ubuntu prototype:
 
 ## Phase 4: Windows Alpha
 
-Windows development continues in parallel with the Ubuntu prototype. Runtime tests remain pending until performed on Windows.
+Windows development continues in parallel with the Ubuntu prototype. CI builds and runs the automated Windows test suites; real desktop/application runtime tests remain pending until performed on Windows.
 
 - [ ] Audit synchronous `SendInput` execution inside the low-level hook callback
 - [ ] Verify ordering and callback responsiveness
 - [ ] Test hook installation, shutdown, and lifecycle
+- [ ] Add a `main` program that starts the hook (`G1`)
+- [ ] Pass Caps Lock and the foreground layout to the resolver (`A5`, `A7`)
 - [ ] Add application allowlisting
 - [ ] Investigate reliable password-field protection
 - [ ] Add enable, pause, resume, and quit controls
 - [ ] Handle focus changes, selection changes, and mouse interactions
 - [ ] Test in Notepad and selected browsers/editors
 - [ ] Investigate elevated application behavior and UIPI
-- [ ] Add Windows CI and runtime verification
+- [x] Add Windows CI
+- [ ] Complete Windows runtime verification
 
 ## Phase 5: Cross-platform reliability and user trust
 
@@ -134,7 +150,7 @@ Windows development continues in parallel with the Ubuntu prototype. Runtime tes
 ## Phase 6: Release preparation
 
 - [ ] Choose and add an open-source license
-- [ ] Add CI for supported builds and tests
+- [x] Add CI for supported builds and tests (GitHub Actions: Ubuntu and Windows)
 - [ ] Test with five users and record corrections they revert
 - [ ] Add a screen recording of real Windows and Ubuntu use
 - [ ] Build release artifacts through CI
