@@ -2,43 +2,32 @@
 
 A small, deterministic typing assistant in C++17. The long-term goal is system-wide desktop support while keeping text-processing logic independent of the operating system.
 
-**Current stage:** Platform-neutral input pipeline complete (`KeyTranslator`, `InputSession`, `InputPlanner`).
-**Next step:** Add the Windows keyboard hook and message-loop adapter.
+## Current status
 
-The current repository does **not** contain a completed Windows keyboard hook or Windows input sink. Those components must be implemented and tested on Windows before describing the desktop application as working.
+- The platform-neutral core is implemented and tested.
+- The Windows adapter is implemented and cross-compiled, but Windows runtime testing is still pending.
+- Ubuntu-specific keyboard interception, input injection, and application launcher are not implemented yet.
+- The immediate priority is a minimal, usable Ubuntu testing prototype.
+- Windows development continues in parallel.
+- Neither desktop application is fully usable yet.
 
-**Architecture direction:**
+**Immediate next milestone: Build and launch a minimal Ubuntu prototype so real-world typing tests can begin.**
+
+## Parallel development on Ubuntu and Windows
+
+Ubuntu and Windows development proceed in parallel and share the same platform-neutral core engine. Linux-specific and Windows-specific code must stay outside the shared core and must not depend on each other.
 
 ```text
-RawKeyEvent -> KeyTranslator -> KeyEvent -> TextEngine
-                                      TextAction -> InputPlanner
-                                                  -> WindowsInputSink
+RawKeyEvent -> KeyTranslator -> InputSession -> TextEngine -> InputPlanner -> HookDecision
 ```
 
-The Windows-specific components are planned; the core engine, platform-neutral interfaces, and input planner are separate layers.
+Platform-specific adapters handle keyboard interception (producing `RawKeyEvent`) and input injection (executing the planned `InputPlan`). The core engine and `InputSession` remain shared between platforms.
 
 See [RESEARCH.md](RESEARCH.md) for desk research and [LIMITATIONS.md](LIMITATIONS.md) for known bugs, current constraints, and integration risks.
 
 Legend: `[x]` done, `[ ]` to do
 
 ---
-
-## Next tasks
-
-Work top to bottom. Keep each step focused, test it independently, and use one branch and one PR per meaningful change.
-
-| # | Task | Where | Done when |
-|---|---|---|---|
-| 1 | Implement `KeyTranslator` for the initial ASCII/English input scope | `include/typeassist/platform/`, `src/platform/` | Raw key events map to core `KeyEvent` values with explicit modifier and unsupported-key behavior; tests pass |
-| 2 | Implement the platform-neutral input session/router | `include/typeassist/platform/`, `src/platform/` | Translation, engine processing, planning, and native pass-through decisions are coordinated and tested |
-| 3 | Define empty-Undo fallback and unsafe-Undo behavior at the session layer | Platform session/router | Empty history can pass native Ctrl+Z through; unsafe engine Undo is handled deliberately; tests cover both |
-| 4 | Add Windows keyboard hook and message-loop adapter | `src/windows/` | Hook callback stays short, input is queued safely, and pause/resume works on Windows |
-| 5 | Add Windows character resolution and input sink | `src/windows/` | Supported input can be translated and injected without recursion; partial failures are handled |
-| 6 | Add initial application allowlist and pause/resume control | Windows integration | Only allowlisted applications are affected; unsupported contexts pass through |
-| 7 | Handle selection, mouse clicks, focus changes, and password controls | Windows integration | Tracking resets or corrections are disabled when context is unsuitable |
-| 8 | Test in real Windows applications | Windows test plan | Sustained typing and correction tests pass in Notepad and selected browsers/editors |
-| 9 | Harden reliability and compatibility | Windows integration | Hook health, injected input, modifier state, elevation, and failure cases are documented and tested |
-| 10 | Prepare a usable desktop experience | Windows application layer | Pause, quit, and application controls work without a console window |
 
 ## Phase 0: Setup and architecture
 
@@ -49,7 +38,7 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 - [x] [PR #5](https://github.com/mohitjoshi-hey/typeAssist/pull/5) Add `README.md`
 - [x] First commit: project builds successfully
 
-## Phase 1: Core engine (no Windows, no AI)
+## Phase 1: Core engine (platform-neutral, no AI)
 
 ### Core types
 
@@ -72,33 +61,82 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 - [x] [PR #14](https://github.com/mohitjoshi-hey/typeAssist/pull/14) Cursor movement and mid-text editing history
 - [x] Bounded transactional Undo journal for typing, Space, Enter, automatic replacements, and Backspace; navigation invalidates the journal; no Redo
 
-## Phase 2: Platform-neutral and Windows integration
+## Phase 2: Platform-neutral core and Windows adapter
 
 - [x] Add platform-neutral raw keyboard event and input-plan types
 - [x] Add platform interfaces for character resolution, input execution, and text context
 - [x] Add `InputPlanner` mapping `TextAction` to `HookDecision`
 - [x] Implement `KeyTranslator`
 - [x] Implement the platform-neutral input session/router
-- [ ] Implement Windows keyboard hook and message loop
-- [ ] Implement Windows input sink and character resolver
-- [ ] Add application allowlisting and pause/resume
-- [ ] Handle selection, focus changes, password controls, and unsupported input
-- [ ] Test on actual Windows applications
+- [x] Implement `InputSession::reset()` for safe pause/resume state clearing
+- [x] Implement Windows keyboard hook and message loop
+- [x] Implement Windows input sink and character resolver
+- [ ] Complete Windows runtime testing (cross-compiled; runtime verification pending)
+- [ ] Add Windows application allowlisting and user-facing enable/pause/resume/quit controls
+- [ ] Handle Windows selection changes, focus changes, password controls, and unsupported input
+- [ ] Harden Windows reliability, injection failure handling, and hook health
 
-## Phase 3: Reliability and user trust
+## Phase 3: Minimal Ubuntu prototype — immediate priority
 
-- [ ] Handle hook health and injection failures
-- [ ] Ensure injected events cannot recursively trigger corrections
-- [ ] Define safe behavior for elevated applications and unsupported controls
-- [ ] Add clear pause/status feedback
+Work through these tasks in order. All planned Ubuntu work is still to do.
+
+- [ ] Inspect Ubuntu input-device and desktop-session compatibility
+- [ ] Implement `LinuxKeyboardHook` using an appropriate Linux input API, investigating evdev
+- [ ] Implement `LinuxCharacterResolver` for the initial printable ASCII scope
+- [ ] Implement `LinuxInputSink` using uinput where appropriate
+- [ ] Connect the Linux adapter to the existing `InputSession`
+- [ ] Implement injected-input recursion prevention
+- [ ] Add safe enable/disable and shutdown behavior
+- [ ] Add a minimal application launcher
+- [ ] Add basic status and error feedback
+- [ ] Add conditional Linux CMake targets
+- [ ] Add Linux adapter tests
+- [ ] Build and launch the prototype on Ubuntu
+- [ ] Test capitalization, punctuation, spacing, Backspace, Undo, and pause/resume in real applications
+
+Constraints for the Ubuntu prototype:
+
+- Default disabled; require explicit user consent before intercepting keyboard input.
+- Handle device permissions and unsupported desktop environments safely.
+- Never store or transmit typed content.
+- Never leave the keyboard grabbed after shutdown or errors.
+- Keep Linux-specific code separate from the shared core and Windows adapter.
+- Do not implement a heavyweight GUI at this stage.
+- Do not claim runtime testing until it has actually been performed.
+
+## Phase 4: Windows Alpha
+
+Windows development continues in parallel with the Ubuntu prototype. Runtime tests remain pending until performed on Windows.
+
+- [ ] Audit synchronous `SendInput` execution inside the low-level hook callback
+- [ ] Verify ordering and callback responsiveness
+- [ ] Test hook installation, shutdown, and lifecycle
+- [ ] Add application allowlisting
+- [ ] Investigate reliable password-field protection
+- [ ] Add enable, pause, resume, and quit controls
+- [ ] Handle focus changes, selection changes, and mouse interactions
+- [ ] Test in Notepad and selected browsers/editors
+- [ ] Investigate elevated application behavior and UIPI
+- [ ] Add Windows CI and runtime verification
+
+## Phase 5: Cross-platform reliability and user trust
+
+- [ ] Add shared regression tests for both adapters
+- [ ] Ensure consistent behavior between Linux and Windows
+- [ ] Handle injection failures safely
+- [ ] Verify modifier-state correctness
+- [ ] Handle unsupported controls safely
+- [ ] Add hook health monitoring
 - [ ] Validate privacy behavior and document exactly what text is retained
+- [ ] Add clear application status and failure feedback
+- [ ] Define safe behavior for elevated applications and unsupported controls
 
-## Phase 4: Release preparation
+## Phase 6: Release preparation
 
 - [ ] Choose and add an open-source license
 - [ ] Add CI for supported builds and tests
 - [ ] Test with five users and record corrections they revert
-- [ ] Add a screen recording of real Windows use
+- [ ] Add a screen recording of real Windows and Ubuntu use
 - [ ] Build release artifacts through CI
 - [ ] Investigate code signing and eligibility
 - [ ] Add beginner-friendly contribution issues
@@ -111,7 +149,7 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 - [ ] Per-app Enter behavior for chat applications
 - [ ] Quote-aware and bracket-aware capitalization
 - [ ] Text snippets and offline spelling assistance
-- [ ] Linux and macOS adapters
+- [ ] macOS adapter
 - [ ] Text Services Framework instead of a low-level hook (research first)
 - [ ] Optional AI assistance, off by default, with a preview of what text would be sent
 
@@ -137,3 +175,5 @@ Work top to bottom. Keep each step focused, test it independently, and use one b
 | 2026-12-25 | Added research notes and a consolidated known-bugs/limitations register; clarified that Windows integration remains unimplemented |
 | 2026-12-25 | Implemented platform-neutral `KeyTranslator` with focused unit tests |
 | 2026-12-25 | Implemented `InputSession` with Undo pass-through/consume handling and focused unit tests |
+| 2026-12-26 | Implemented Windows keyboard hook, message loop, ASCII character resolver, input sink, and conditional Windows build/tests; cross-compiled but not runtime-tested on Windows |
+| 2026-12-26 | Revised development direction: develop a minimal Ubuntu prototype alongside Windows development, sharing the platform-neutral core engine; Ubuntu prototype is the immediate priority while Windows Alpha work continues in parallel |

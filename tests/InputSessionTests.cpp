@@ -265,6 +265,18 @@ int main() {
                       session.handle(ctrlZ()), false, {});
     }
 
+    // --- Reset clears tracked engine state ---
+    {
+        InputSession session(resolver);
+        (void)session.handle(keyDownForChar('a'));
+        (void)session.handle(keyDownForChar('b'));
+        session.reset();
+        checkDecision("Reset clears undo history",
+                      session.handle(ctrlZ()), false, {});
+        checkDecision("Reset starts a fresh sentence",
+                      session.handle(keyDownForChar('a')), true, textPlan("A"));
+    }
+
     // --- Unsafe Undo with non-empty history is consumed ---
     {
         InputSession session(resolver);

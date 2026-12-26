@@ -13,6 +13,7 @@ public:
     explicit InputSession(const ICharacterResolver& resolver);
 
     HookDecision handle(const RawKeyEvent& event);
+    void reset();
 
 private:
     KeyTranslator translator_;

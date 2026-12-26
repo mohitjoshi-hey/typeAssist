@@ -65,6 +65,30 @@ else()
     target_compile_options(typeassist_platform_headers PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# ---- Windows integration layer ----------------------------------------------
+if(WIN32)
+    add_library(typeassist_windows
+        src/windows/WindowsCharacterResolver.cpp
+        src/windows/WindowsInputSink.cpp
+        src/windows/WindowsKeyboardHook.cpp
+        src/windows/WindowsMessageLoop.cpp
+    )
+
+    target_include_directories(typeassist_windows
+        PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(typeassist_windows PUBLIC typeassist_platform user32)
+    target_compile_definitions(typeassist_windows PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+    if(MSVC)
+        target_compile_options(typeassist_windows PRIVATE /W4)
+    else()
+        target_compile_options(typeassist_windows PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
 # ---- Demo executable --------------------------------------------------------
 add_executable(typeassist_demo
     src/main.cpp
@@ -126,3 +150,38 @@ endif()
 add_test(NAME InputSessionTests COMMAND typeassist_input_session_tests)
 
 add_test(NAME PlatformHeadersTest COMMAND typeassist_platform_headers)
+
+if(WIN32)
+    add_executable(typeassist_windows_character_resolver_tests
+        tests/WindowsCharacterResolverTests.cpp
+    )
+    target_link_libraries(typeassist_windows_character_resolver_tests PRIVATE typeassist_windows)
+    if(MSVC)
+        target_compile_options(typeassist_windows_character_resolver_tests PRIVATE /W4)
+    else()
+        target_compile_options(typeassist_windows_character_resolver_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME WindowsCharacterResolverTests COMMAND typeassist_windows_character_resolver_tests)
+
+    add_executable(typeassist_windows_message_loop_tests
+        tests/WindowsMessageLoopTests.cpp
+    )
+    target_link_libraries(typeassist_windows_message_loop_tests PRIVATE typeassist_windows)
+    if(MSVC)
+        target_compile_options(typeassist_windows_message_loop_tests PRIVATE /W4)
+    else()
+        target_compile_options(typeassist_windows_message_loop_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME WindowsMessageLoopTests COMMAND typeassist_windows_message_loop_tests)
+
+    add_executable(typeassist_windows_keyboard_hook_tests
+        tests/WindowsKeyboardHookTests.cpp
+    )
+    target_link_libraries(typeassist_windows_keyboard_hook_tests PRIVATE typeassist_windows)
+    if(MSVC)
+        target_compile_options(typeassist_windows_keyboard_hook_tests PRIVATE /W4)
+    else()
+        target_compile_options(typeassist_windows_keyboard_hook_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME WindowsKeyboardHookTests COMMAND typeassist_windows_keyboard_hook_tests)
+endif()
