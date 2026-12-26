@@ -1,6 +1,6 @@
 # Known bugs and limitations
 
-**Review snapshot:** 2026-12-25, reported against `main` at `dc52dc3`. Re-check this baseline before using the table as a release gate.
+**Review snapshot:** 2026-12-26, current working tree based on branch `feature/undo-support` at `2375dd9`, including uncommitted session changes and the untracked Windows adapter and tests. The prior snapshot was 2026-12-25 against `main` at `dc52dc3`. Re-check this baseline before using the table as a release gate.
 
 Priority meanings:
 
@@ -8,7 +8,7 @@ Priority meanings:
 - **P2:** Fix before a public release.
 - **P3:** Lower priority; address when practical.
 
-The bug table describes observed or suspected engine behavior. Windows risks are separated below because the Windows integration is not part of the currently implemented platform-neutral foundation.
+The bug table describes observed or suspected engine behavior. Platform integration risks are separated below because neither desktop adapter is runtime-validated.
 
 ## Engine bugs
 
@@ -38,21 +38,61 @@ The bug table describes observed or suspected engine behavior. Windows risks are
 - Undo currently depends on the tracked cursor position and invalidates its journal on navigation.
 - The core engine does not itself know whether the focused control is a password field or whether the application has changed text independently.
 
+## Platform-neutral core status
+
+Verified against the current source tree:
+
+- `TextEngine` (`src/TextEngine.cpp`, `include/typeassist/TextEngine.h`).
+- `InputPlanner` (`src/platform/InputPlanner.cpp`).
+- `KeyTranslator` (`src/platform/KeyTranslator.cpp`).
+- `InputSession` (`src/platform/InputSession.cpp`), including `InputSession::reset()`.
+- Platform interfaces and raw event/plan types (`include/typeassist/platform/`).
+
+Existing core and platform-neutral tests have been reported passing in `roadmap.md` (the current environment could only compile/run them directly because `cmake` was unavailable). Those tests use fake resolvers/sinks and verify engine and session logic only. **They do not validate keyboard interception, input injection, ordering in a real desktop pipeline, or any OS integration.**
+
 ## Windows integration risks
 
-**Scope note:** The following risks were identified from an unmerged prototype/archive and design research. They are not a description of a completed Windows adapter in the current repository. The current merged work provides platform-neutral types and input planning; the actual Windows hook and input sink still need to be implemented and tested.
+**Scope note:** The Windows adapter source exists under `include/typeassist/windows/` and `src/windows/`: keyboard hook, message loop, ASCII character resolver, and `SendInput` input sink. It has been cross-compiled, but **actual Windows runtime testing is still pending**. Application allowlisting, password/context detection, focus/selection tracking, and user-facing controls remain unimplemented. Treat the Windows integration as incomplete and not usable yet.
 
-| ID | Priority | Risk to investigate | Basis |
-|---|---|---|---|
-| W1 | P1 | A slow low-level hook callback may be silently removed without the application noticing | [Microsoft: LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) |
-| W2 | P1 | Process lookup or input injection performed inside the hook callback could make it too slow | Prototype review; verify against the implementation before reuse |
-| W3 | P1 | Password fields, including browser password controls, may not be detected | Prototype review; requires UI Automation and application testing |
-| W4 | P2 | Unsigned executables may trigger operating-system or security-product warnings | General release/distribution risk |
-| W5 | P2 | Injected input may be affected by held modifier keys such as Shift | [win-text-inject](https://docs.rs/crate/win-text-inject/latest) |
-| W6 | P1 | Elevated target applications may block injected input; if the original key was swallowed, input could be lost | Prototype/research concern; requires testing at different integrity levels |
-| W7 | P3 | Dead keys, IMEs, and non-ASCII keyboard layouts may not be supported by an initial ASCII-only adapter | Current implementation scope |
+Implementation notes verified in the current source:
 
-Do not mark any Windows risk resolved until the corresponding adapter exists and has been tested on actual Windows systems.
+- `WindowsKeyboardHook` installs a `WH_KEYBOARD_LL` hook on a dedicated `WindowsMessageLoop` thread and starts paused/disabled.
+- `enable`/`resume` reset `InputSession` state before processing resumes; `pause` disables processing while the hook remains installed; `stop` unhooks on the loop thread and stops the pump.
+- Hook callback exceptions are caught and do not escape into Windows. No exception escapes the C callback.
+- Replacement plans execute **synchronously via `SendInput` inside the hook callback** before the callback returns, preserving input ordering. On a non-empty plan failure, processing is disabled, failure state is recorded, and the session is reset. The original swallowed key is not replayed.
+- Injected events are ignored by checking `LLKHF_INJECTED`, `LLKHF_LOWER_IL_INJECTED`, and the typeAssist `dwExtraInfo` marker.
+- `WindowsCharacterResolver` uses `ToUnicodeEx` with explicit Shift state and accepts only a single printable ASCII character (`0x20`–`0x7E`). Dead keys (`-1`), no translation (`0`), multi-character/IME results, control characters, non-ASCII output, and Ctrl/Alt/Win combinations are rejected.
+- `WindowsInputSink` supports `Backspace`, `UnicodeText` (printable ASCII only), and virtual key down/up steps, marking every generated `INPUT` with the typeAssist `dwExtraInfo` value. It compares the `SendInput` return count with the requested count to detect partial failure.
+
+| ID | Priority | Risk to investigate | Basis | Current status |
+|---|---|---|---|---|
+| W1 | P1 | A slow low-level hook callback may exceed `LowLevelHooksTimeout`; Windows then passes the key on and may silently remove the hook without notifying the application | [Microsoft: LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) | Open; runtime timing and hook removal untested |
+| W2 | P1 | Synchronous `SendInput` execution inside the low-level hook callback may make the callback too slow and cause deferred input or hook removal; asynchronous alternatives must still preserve strict ordering | Current implementation; [Microsoft: SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) | Open; ordering and callback responsiveness need Windows measurement |
+| W3 | P1 | Password fields, including browser password controls, may not be detected; typed content could be processed in sensitive controls | Prototype review; UI Automation `IsPassword` exists but is not integrated | Open; no password/context protection implemented |
+| W4 | P2 | Unsigned executables may trigger operating-system or security-product warnings | General release/distribution risk | Open |
+| W5 | P2 | Injected input may interact with physically held modifier keys or tracked modifier state incorrectly; `SendInput` does not reset existing keyboard state | [Microsoft: SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput); current explicit modifier tracking | Open; modifier correctness needs Windows testing |
+| W6 | P1 | Elevated target applications may block injected input under UIPI; if the original key was swallowed, input could be lost, and `SendInput` failure may not identify UIPI | [Microsoft: SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) | Open; requires testing at different integrity levels |
+| W7 | P3 | Dead keys, IMEs, non-ASCII keyboard layouts, and keyboard-layout variations are unsupported or unverified | Current ASCII-only resolver scope | Open; layout behavior needs Windows testing |
+| W8 | P1 | Focus changes, selection changes, and mouse interactions are not tracked; engine state can drift and replacements can affect the wrong text | Core event model and current Windows adapter review | Open |
+| W9 | P1 | Partial `SendInput` failure after swallowing a key can lose or partially apply input; there is no rollback, and injection failure reporting is limited to disabling the hook and setting `hasFailed()` | Current `WindowsInputSink`/`WindowsKeyboardHook` implementation | Open; failure behavior needs Windows testing |
+| W10 | P1 | There is no application allowlisting or user-facing enable/pause/resume/quit control/status application | Current repository implementation | Open |
+
+Do not mark any Windows risk resolved until the corresponding behavior has been tested on actual Windows systems.
+
+## Ubuntu/Linux integration risks
+
+**Scope note:** Linux integration has **not been implemented yet**. There are no Linux-specific adapter headers or sources, no Linux CMake targets, and no Linux adapter tests in the current repository. The Ubuntu prototype is the immediate priority, but all Linux tasks remain to be done and no compatibility claims are made.
+
+| ID | Priority | Unresolved risk or requirement | Basis | Current status |
+|---|---|---|---|---|
+| L1 | P1 | Desktop-session compatibility is unknown across X11, Wayland, and XWayland; interception and injection mechanisms may behave differently per compositor and session type | No Linux implementation; Wayland compositor input model | Open; needs experiments on target Ubuntu sessions |
+| L2 | P1 | evdev interception may require exclusive grab (`EVIOCGRAB`), which affects other consumers of the physical device if not handled carefully | No Linux implementation; kernel input subsystem semantics | Open |
+| L3 | P1 | uinput injection creates a virtual input device and must deliver ordered events accepted by the focused application | No Linux implementation; kernel uinput interface | Open |
+| L4 | P1 | Access to `/dev/input/event*` and `/dev/uinput` requires device permissions, udev rules, or elevated privileges; a safe consent/permission model is undecided | No Linux implementation; kernel/udev permission handling | Open |
+| L5 | P1 | Injected-event recursion prevention is not implemented; the Linux input event interface has no direct equivalent of Windows `dwExtraInfo`, so virtual-device identity and/or state tracking must be designed and verified | No Linux implementation; kernel `input_event` structure | Open |
+| L6 | P1 | Safe enable/disable and shutdown are not implemented; the keyboard grab and virtual uinput device must always be released on normal exit, errors, and as far as practical on abnormal termination | No Linux implementation | Open |
+| L7 | P1 | Real application compatibility and Linux runtime testing have not been performed | No Linux implementation or runtime environment | Open |
+| L8 | P1 | Privacy: typed content must not be stored or transmitted; any future logging, crash reporting, or telemetry must exclude typed text, while in-memory state tracking remains bounded and local | Project privacy requirement | Open; enforce in Linux prototype design |
 
 ## Adding a bug
 
